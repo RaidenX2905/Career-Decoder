@@ -7,7 +7,10 @@ warnings.filterwarnings("ignore")
 try:
     import fitz
 except ImportError:
-    import pymupdf as fitz
+    try:
+        import pymupdf as fitz
+    except ImportError:
+        fitz = None
 
 try:
     import docx
@@ -48,12 +51,71 @@ TITLE_PATTERNS = [
 ]
 
 
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
+MAX_PDF_PAGES = 25
+
+
 def extract_text_from_pdf(file_bytes: bytes) -> str:
+    if not file_bytes or len(file_bytes) > MAX_UPLOAD_BYTES:
+        return ""
     try:
         doc = fitz.open(stream=file_bytes, filetype="pdf")
-        return "\n".join(page.get_text("text") for page in doc)
+        if doc.is_encrypted:
+            return ""
+        pages_text = []
+        for idx, page in enumerate(doc):
+            if idx >= MAX_PDF_PAGES:
+                break
+            blocks = page.get_text("blocks")
+            if blocks:
+                # Sort by rounded y-band then x0 for cleaner multi-column reading order
+                blocks_sorted = sorted(blocks, key=lambda b: (round(b[1] / 12) * 12, b[0]))
+                page_txt = "\n".join(b[4].strip() for b in blocks_sorted if len(b) > 4 and b[4].strip())
+            else:
+                page_txt = page.get_text("text")
+            if page_txt:
+                pages_text.append(page_txt)
+        return "\n".join(pages_text)
     except Exception:
         return ""
+
+
+def extract_document_status(file_bytes: bytes, filename: str) -> dict:
+    """Safely extract text and return structured status (handles encrypted, scanned, oversized, malformed)."""
+    if not file_bytes:
+        return {"ok": False, "text": "", "error": "Empty file uploaded."}
+    if len(file_bytes) > MAX_UPLOAD_BYTES:
+        return {"ok": False, "text": "", "error": f"File exceeds {MAX_UPLOAD_BYTES // (1024 * 1024)} MB limit."}
+
+    ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    if ext == "pdf":
+        try:
+            doc = fitz.open(stream=file_bytes, filetype="pdf")
+            if doc.is_encrypted:
+                return {"ok": False, "text": "", "error": "PDF is encrypted/password-protected. Please upload an unlocked PDF."}
+        except Exception:
+            return {"ok": False, "text": "", "error": "Malformed or unreadable PDF file."}
+        text = extract_text_from_pdf(file_bytes)
+        if not text.strip():
+            return {"ok": False, "text": "", "error": "No selectable text found (likely a scanned/image-only PDF)."}
+        return {"ok": True, "text": text, "error": None}
+
+    if ext == "docx":
+        text = extract_text_from_docx(file_bytes)
+        if not text.strip():
+            return {"ok": False, "text": "", "error": "Malformed or empty DOCX file."}
+        return {"ok": True, "text": text, "error": None}
+
+    if ext == "txt":
+        try:
+            text = file_bytes.decode("utf-8", errors="replace")
+            if not text.strip():
+                return {"ok": False, "text": "", "error": "Empty TXT file."}
+            return {"ok": True, "text": text, "error": None}
+        except Exception:
+            return {"ok": False, "text": "", "error": "Could not decode TXT file."}
+
+    return {"ok": False, "text": "", "error": f"Unsupported file type: .{ext}"}
 
 
 def extract_text_from_docx(file_bytes: bytes) -> str:

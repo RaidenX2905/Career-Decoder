@@ -64,3 +64,12 @@ streamlit run app.py
 ## License
 
 MIT License
+
+---
+
+## Privacy, Limitations & Verification
+
+- **Ephemeral Processing**: Uploaded resumes are processed in-memory only with no persistent storage or external AI APIs.
+- **Advisory Scores Only**: JD match percentages and skill gap reports are deterministic, advisory estimates — not guaranteed ATS outcomes.
+- **Upload Limits**: Max 10 MB file size, max 25 PDF pages; encrypted or image-only scanned PDFs are rejected with clear guidance.
+- **Tests**: `PYTHONPATH=. pytest -v` (6/6 passing) + GitHub Actions CI. See [CHANGELOG.md](CHANGELOG.md).
